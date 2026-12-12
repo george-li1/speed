@@ -39,9 +39,9 @@ nameInput.value = localStorage.getItem('speed.name') ?? '';
 const myName = () => cleanName(nameInput.value);
 nameInput.addEventListener('input', () => localStorage.setItem('speed.name', nameInput.value));
 
+// The opponent's name is on their name tag, so online the status line is just the room.
 function updateStatus() {
-  const who = names.opponent !== 'Opponent' ? `playing ${names.opponent}` : '';
-  $('status').textContent = [roomLabel, who].filter(Boolean).join(' · ') || $('status').textContent;
+  $('status').textContent = roomLabel || $('status').textContent;
 }
 
 function showNames() {
@@ -72,10 +72,12 @@ const handlers = {
     slap.sent = false; // a refused slap can be tried again
     clearTimeout(pendingTimer);
     toast(error);
-    const el = pendingId !== null && document.querySelector(`[data-card="${pendingId}"]`);
-    if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+    const refused = pendingId;
     pendingId = null;
     render();
+    // Shake after render(): render() rebuilds the hand, which would drop the animation.
+    const el = refused !== null && document.querySelector(`#hand [data-card="${refused}"]`);
+    if (el) el.classList.add('shake');
   },
   onView(v, event) {
     view = v;
@@ -177,6 +179,35 @@ function render() {
     ? `Waiting for ${names.opponent}…`
     : view.rematch?.opponent ? `${names.opponent} wants a rematch — play again` : 'Rematch';
   $('winner').textContent = view.winner === 'you' ? `${names.me} wins! 🎉` : view.winner ? `${names.opponent} wins` : '';
+
+  renderScore();
+}
+
+// ---------- scoreboard: games won this match ----------
+let lastScore = null;
+function renderScore() {
+  const s = view.score;
+  // A host on an older version sends no score: show nothing rather than a wrong 0–0.
+  const has = s && Number.isInteger(s.you) && Number.isInteger(s.opponent);
+  for (const id of ['myScore', 'oppScore']) $(id).hidden = !has;
+  document.querySelector('.match-score').hidden = !has;
+  if (!has) return;
+
+  const rows = [['myScore', 'msMe', s.you, lastScore?.you, s.you > s.opponent],
+                ['oppScore', 'msOpp', s.opponent, lastScore?.opponent, s.opponent > s.you]];
+  for (const [tagId, overId, n, before, leading] of rows) {
+    const tag = $(tagId);
+    tag.textContent = n;
+    tag.classList.toggle('lead', leading);
+    $(overId).textContent = n;
+    $(overId).classList.toggle('lead', leading);
+    if (before !== undefined && n > before) { // a win just happened: make the number pop
+      tag.classList.remove('bump'); void tag.offsetWidth; tag.classList.add('bump');
+    }
+  }
+  $('msMeName').textContent = names.me;
+  $('msOppName').textContent = names.opponent;
+  lastScore = { ...s };
 }
 
 function toast(text, ms = 1100) {
@@ -220,20 +251,6 @@ function select(cardId) {
   render();
 }
 
-function autoPlay(cardId) {
-  const card = view?.hand.find((c) => c.id === cardId);
-  if (!card) return;
-  const pile = card.fits.findIndex(Boolean);
-  if (pile < 0) {
-    // Same feedback as trying it for real: the card shakes. The text only shows with hints on.
-    const el = document.querySelector(`#hand [data-card="${cardId}"]`);
-    if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
-    if (settings.hints) toast('Doesn’t fit');
-    return;
-  }
-  play(cardId, pile);
-}
-
 function slap() {
   if (view?.phase !== 'slap' || slap.sent) return;
   if (view.finisher !== 'you') return toast(`${names.opponent} is out!`);
@@ -253,21 +270,10 @@ function tryPile(i) {
   play(selectedId, i);
 }
 
-// Two quick clicks/taps on the same card play it. Detected here rather than with
-// 'dblclick', which phones don't reliably send.
-const DOUBLE_TAP_MS = 400;
-let lastTap = { id: null, at: 0 };
+// Pick a card, then a pile. (Clicking the picked card again puts it back.)
 $('hand').addEventListener('click', (e) => {
   const el = e.target.closest('.card.mine');
-  if (!el) return;
-  const id = Number(el.dataset.card);
-  const now = performance.now();
-  if (lastTap.id === id && now - lastTap.at < DOUBLE_TAP_MS) {
-    lastTap = { id: null, at: 0 };
-    return autoPlay(id);
-  }
-  lastTap = { id, at: now };
-  select(id);
+  if (el) select(Number(el.dataset.card));
 });
 for (const i of [0, 1]) $(`pile${i}`).addEventListener('click', () => tryPile(i));
 $('stuck').onclick = pressStuck;
@@ -331,12 +337,18 @@ $('joinForm').onsubmit = async (e) => {
   }
 };
 
-let botLevel = 'medium';
+// Bot level: remembered in this browser.
+let botLevel = speedBot.levels[localStorage.getItem('speed.botLevel')] ? localStorage.getItem('speed.botLevel') : 'medium';
+function showBotLevel() {
+  for (const x of $('botLevel').children) x.classList.toggle('on', x.dataset.level === botLevel);
+}
+showBotLevel();
 $('botLevel').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-level]');
   if (!b) return;
   botLevel = b.dataset.level;
-  for (const x of $('botLevel').children) x.classList.toggle('on', x === b);
+  localStorage.setItem('speed.botLevel', botLevel);
+  showBotLevel();
 });
 $('bot').onclick = () => {
   names.me = myName(); showNames();

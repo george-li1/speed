@@ -9,7 +9,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kiwi+Maru:wght@400;500&display=swap">
   <link rel="stylesheet" href="css/theme-meadow.css">
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- Online play only. defer: the menu draws without waiting for it. integrity: the browser
+       refuses this file if the CDN ever serves anything but the exact version tested here. -->
+  <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
+          integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
+          crossorigin="anonymous"></script>
 </head>
 <body>
   <script>
@@ -72,12 +76,15 @@
       </label>
       <span id="latency" hidden>
         <span id="rtt"></span>
-        <label title="Hold your moves by the connection delay so play is fair"><input type="checkbox" id="fair" checked> fair</label>
+        <label title="Hold your moves by the connection delay so play is fair"><input type="checkbox" id="fair" checked>fair</label>
       </span>
     </header>
 
     <section class="seat opponent">
-      <span id="oppName" class="name-tag"></span>
+      <span class="player-tag">
+        <span id="oppName" class="name-tag"></span>
+        <span id="oppScore" class="wins" title="Games won this match">0</span>
+      </span>
       <div class="stack-wrap">
         <div id="oppDraw" class="card back stack"></div>
         <span id="oppDrawCount" class="count"></span>
@@ -104,19 +111,27 @@
     <section class="seat me">
       <div id="hand" class="hand"></div>
       <div class="me-bar">
-        <span id="myName" class="name-tag"></span>
+        <span class="player-tag">
+          <span id="myName" class="name-tag"></span>
+          <span id="myScore" class="wins" title="Games won this match">0</span>
+        </span>
         <div class="stack-wrap">
           <div id="myDraw" class="card back stack small"></div>
           <span id="myDrawCount" class="count"></span>
         </div>
         <button id="stuck" class="btn stuck">Stuck</button>
       </div>
-      <p class="hint"><span class="mouse-only">Click a card, then a pile · double-click to play · keys 1–6, then ← / →</span><span class="touch-only">Tap a card, then a pile · or double-tap a card to play it</span></p>
+      <p class="hint"><span class="mouse-only">Click a card, then a pile · or keys 1–6, then ← / →</span><span class="touch-only">Tap a card, then a pile</span></p>
     </section>
 
     <div id="over" class="overlay" hidden>
       <div class="panel">
         <h2 id="winner"></h2>
+        <div class="match-score" aria-label="Match score">
+          <div class="side me-side"><span id="msMeName" class="ms-name"></span><span id="msMe" class="ms-num"></span></div>
+          <span class="ms-dash">–</span>
+          <div class="side opp-side"><span id="msOppName" class="ms-name"></span><span id="msOpp" class="ms-num"></span></div>
+        </div>
         <button id="rematch" class="btn primary">Rematch</button>
         <button id="overMenu" class="btn">Menu</button>
       </div>

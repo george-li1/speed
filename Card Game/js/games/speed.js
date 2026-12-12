@@ -64,6 +64,7 @@ export function createGame(rng = Math.random) {
     winner: null,
     rematch: [false, false], // a new game starts once both players ask
     flips: 0,
+    score: [0, 0], // games won in this match; carried over by rematch
   };
 }
 
@@ -107,7 +108,8 @@ export function applyAction(state, p, action, rng = Math.random) {
     if (state.rematch[p]) return { ok: false, error: 'Already asked for a rematch' };
     state.rematch[p] = true;
     if (!(state.rematch[0] && state.rematch[1])) return { ok: true, event: 'rematch-request' };
-    Object.assign(state, createGame(rng));
+    const score = state.score;
+    Object.assign(state, createGame(rng), { score });
     return { ok: true, event: 'rematch' };
   }
 
@@ -118,6 +120,7 @@ export function applyAction(state, p, action, rng = Math.random) {
     if (p !== state.finisher) return { ok: false, error: 'Only the player who ran out can slap' };
     state.winner = p;
     state.phase = 'over';
+    state.score[p]++;
     return { ok: true, event: 'win' };
   }
 
@@ -174,6 +177,7 @@ export function viewFor(state, p) {
     finisher: state.finisher === null ? null : state.finisher === p ? 'you' : 'opponent',
     winner: state.winner === null ? null : state.winner === p ? 'you' : 'opponent',
     rematch: { you: state.rematch[p], opponent: state.rematch[1 - p] },
+    score: { you: state.score[p], opponent: state.score[1 - p] },
   };
 }
 

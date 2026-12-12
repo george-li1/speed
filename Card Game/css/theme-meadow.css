@@ -121,3 +121,9 @@ body::after { /* hills */
 
 .name-field input { font-family: var(--font); background: #fff; border-color: var(--paper-edge); color: var(--ink); }
 .name-tag { background: rgba(251, 246, 234, .9); color: var(--ink); font-weight: 500; }
+
+/* scoreboard: paper chip like the name tag; the leader's turns sunny */
+.wins { background: rgba(251, 246, 234, .9); color: var(--ink); border: 1px solid var(--paper-edge); font-family: var(--font); font-weight: 500; }
+.wins.lead { background: var(--accent); border-color: #d99a2b; color: #4a3410; }
+.ms-num { font-family: var(--font); font-weight: 500; color: var(--black); }
+.ms-num.lead { color: #c98a1e; }

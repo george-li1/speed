@@ -19,7 +19,7 @@ body {
   background: radial-gradient(ellipse at center, var(--felt) 0%, var(--felt-dark) 100%);
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation; /* no double-tap zoom on phones, so double-tapping a card plays it */
+  touch-action: manipulation; /* no double-tap zoom on phones: quick taps on cards and piles stay taps */
   overflow: hidden;
 }
 [hidden] { display: none !important; }
@@ -75,9 +75,20 @@ body {
   grid-template-rows: auto 1fr auto 1fr;
   max-width: 900px; margin: 0 auto; padding: .5rem 1rem 1rem;
 }
-.topbar { display: flex; gap: 1rem; align-items: center; font-size: .85rem; color: var(--muted); }
-.topbar #status { flex: 1; text-align: center; }
-#latency label { margin-left: .4rem; cursor: pointer; }
+.topbar { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: center; font-size: .85rem; color: var(--muted); }
+.topbar #status { flex: 1; min-width: 0; text-align: center; }
+.topbar .link, .topbar .switch, #latency { white-space: nowrap; flex: none; }
+#latency { display: inline-flex; align-items: center; gap: .5rem; font-variant-numeric: tabular-nums; }
+#latency[hidden] { display: none; }
+#latency label { display: inline-flex; align-items: center; gap: .25rem; cursor: pointer; }
+#latency input { margin: 0; }
+/* Phones: Menu on the left and the controls on the right in one row,
+   the status centred on its own row underneath (it can hold a longer message). */
+@media (max-width: 600px) {
+  .topbar { gap: .2rem .8rem; }
+  .topbar .switch { margin-left: auto; }
+  .topbar #status { order: 1; flex-basis: 100%; line-height: 1.3; }
+}
 
 .seat { display: flex; align-items: center; justify-content: center; gap: 1rem; position: relative; }
 .seat.opponent { align-self: start; padding-top: .5rem; }
@@ -191,6 +202,26 @@ body {
 .pile.slap { cursor: pointer; animation: slapPulse .5s ease-in-out infinite alternate; }
 .pile.slap .card { box-shadow: 0 0 0 4px #e0614f, 0 0 28px rgba(224, 97, 79, .6); }
 @keyframes slapPulse { to { transform: scale(1.06); } }
+
+/* ---------- scoreboard ---------- */
+.player-tag { display: inline-flex; align-items: center; gap: .35rem; }
+.wins {
+  min-width: 1.7em; height: 1.7em; padding: 0 .45em; border-radius: 999px;
+  display: inline-grid; place-items: center;
+  font-weight: 700; font-size: .85rem; font-variant-numeric: tabular-nums;
+  background: rgba(0,0,0,.25); color: var(--ink);
+}
+.wins.lead { background: var(--accent); color: #3a2a00; }
+.wins.bump { animation: bump .6s ease-out; }
+@keyframes bump { 30% { transform: scale(1.6); } 60% { transform: scale(.9); } }
+
+.match-score { display: flex; align-items: flex-end; justify-content: center; gap: 1rem; margin: .2rem 0 .6rem; }
+.match-score .side { display: flex; flex-direction: column; align-items: center; gap: .1rem; min-width: 0; max-width: 9em; }
+.ms-name { font-size: .8rem; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-num { font-size: 2.4rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.ms-num.lead { color: var(--accent); }
+.ms-dash { font-size: 1.8rem; color: var(--muted); line-height: 1.2; }
+@media (prefers-reduced-motion: reduce) { .wins.bump { animation: none; } }
 
 /* ---------- names ---------- */
 .name-field { display: flex; flex-direction: column; gap: .3rem; text-align: left; font-size: .8rem; color: var(--muted); }

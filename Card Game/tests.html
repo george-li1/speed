@@ -153,6 +153,26 @@ test('rematch: needs both players, then resets everything', () => {
   checkCards(s);
 });
 
+test('scoreboard: a win counts once, each side sees its own score, rematch keeps it', () => {
+  const s = nearlyDone(9);
+  assert(S.viewFor(s, 0).score.you === 0 && S.viewFor(s, 0).score.opponent === 0, 'starts 0–0');
+  S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  S.applyAction(s, 1, { type: 'slap' }); // refused: doesn't count
+  assert(s.score[0] === 0 && s.score[1] === 0, 'a refused slap scores nothing');
+  S.applyAction(s, 0, { type: 'slap' });
+  S.applyAction(s, 0, { type: 'slap' }); // game already over: refused
+  assert(s.score[0] === 1 && s.score[1] === 0, `one win counted once: ${s.score}`);
+  assert(S.viewFor(s, 0).score.you === 1 && S.viewFor(s, 1).score.opponent === 1, 'both views agree');
+  S.applyAction(s, 0, { type: 'rematch' });
+  S.applyAction(s, 1, { type: 'rematch' });
+  assert(s.phase === 'play' && s.score[0] === 1, 'rematch keeps the score');
+  // player 1 wins the next game
+  s.phase = 'slap'; s.finisher = 1;
+  S.applyAction(s, 1, { type: 'slap' });
+  assert(s.score[0] === 1 && s.score[1] === 1, `1–1: ${s.score}`);
+  assert(S.viewFor(s, 1).score.you === 1 && S.viewFor(s, 1).score.opponent === 1);
+});
+
 test('fix: malformed actions are rejected, never crash, never change state', () => {
   const s = S.createGame(seeded(11));
   const before = JSON.stringify(s);

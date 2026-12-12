@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Speed</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kiwi+Maru:wght@400;500&display=swap">
+  <link rel="stylesheet" href="css/theme-meadow.css">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <script>
+    // Browsers block the game's scripts when this file is opened directly from disk.
+    if (location.protocol === 'file:' || location.protocol === 'data:') {
+      document.write('<div style="position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#f3ecd6;color:#3d3426;font:16px/1.5 system-ui;padding:2rem;text-align:center">' +
+        '<div><h2>Open the game through the server</h2><p>This page was opened as a file, so the game can\'t run.<br>' +
+        'Start the server (see README) and go to <b>http://localhost:8123</b></p></div></div>');
+    }
+  </script>
+  <!-- Lobby -->
+  <main id="lobby" class="screen">
+    <div class="panel">
+      <h1>Speed</h1>
+      <p class="tagline">A quick card game for two.</p>
+
+      <label class="name-field">
+        <span>Your name</span>
+        <input id="name" maxlength="16" placeholder="Player" autocomplete="nickname" spellcheck="false">
+      </label>
+
+      <button id="create" class="btn primary">Create game</button>
+
+      <div class="divider"><span>or join</span></div>
+      <form id="joinForm" class="join">
+        <input id="code" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button id="join" class="btn">Join</button>
+      </form>
+
+      <div class="divider"><span>or practice</span></div>
+      <div class="bot">
+        <div class="seg" id="botLevel" role="radiogroup">
+          <button type="button" data-level="easy">Easy</button>
+          <button type="button" data-level="medium" class="on">Medium</button>
+          <button type="button" data-level="hard">Hard</button>
+        </div>
+        <button id="bot" class="btn">Play bot</button>
+      </div>
+
+      <div class="divider"><span>settings</span></div>
+      <label class="switch">
+        <input type="checkbox" class="hints-toggle" checked>
+        <span class="track"></span>
+        <span>Hints <small>— highlight cards and piles you can play</small></span>
+      </label>
+
+      <div id="lobbyStatus" class="lobby-status"></div>
+    </div>
+  </main>
+
+  <!-- Table -->
+  <main id="table" class="screen" hidden>
+    <header class="topbar">
+      <button id="leave" class="link">← Menu</button>
+      <span id="status"></span>
+      <label class="switch small" title="Highlight cards and piles you can play">
+        <input type="checkbox" class="hints-toggle" checked>
+        <span class="track"></span>
+        <span>Hints</span>
+      </label>
+      <span id="latency" hidden>
+        <span id="rtt"></span>
+        <label title="Hold your moves by the connection delay so play is fair"><input type="checkbox" id="fair" checked> fair</label>
+      </span>
+    </header>
+
+    <section class="seat opponent">
+      <span id="oppName" class="name-tag"></span>
+      <div class="stack-wrap">
+        <div id="oppDraw" class="card back stack"></div>
+        <span id="oppDrawCount" class="count"></span>
+      </div>
+      <div id="oppHand" class="hand opp"></div>
+      <div id="oppStuck" class="badge" hidden>Stuck</div>
+    </section>
+
+    <section class="center">
+      <div class="stack-wrap side">
+        <div id="side0" class="card back stack"></div>
+        <span id="side0Count" class="count"></span>
+      </div>
+      <div class="pile" id="pile0" data-pile="0"></div>
+      <div class="pile" id="pile1" data-pile="1"></div>
+      <div class="stack-wrap side">
+        <div id="side1" class="card back stack"></div>
+        <span id="side1Count" class="count"></span>
+      </div>
+    </section>
+
+    <div id="toast" class="toast"></div>
+
+    <section class="seat me">
+      <div id="hand" class="hand"></div>
+      <div class="me-bar">
+        <span id="myName" class="name-tag"></span>
+        <div class="stack-wrap">
+          <div id="myDraw" class="card back stack small"></div>
+          <span id="myDrawCount" class="count"></span>
+        </div>
+        <button id="stuck" class="btn stuck">Stuck</button>
+      </div>
+      <p class="hint"><span class="mouse-only">Click a card, then a pile · double-click to play · keys 1–6, then ← / →</span><span class="touch-only">Tap a card, then a pile · or double-tap a card to play it</span></p>
+    </section>
+
+    <div id="over" class="overlay" hidden>
+      <div class="panel">
+        <h2 id="winner"></h2>
+        <button id="rematch" class="btn primary">Rematch</button>
+        <button id="overMenu" class="btn">Menu</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

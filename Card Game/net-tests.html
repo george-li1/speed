@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Network logic tests</title>
+<style>body{font-family:ui-monospace,monospace;margin:2rem}.pass{color:#080}.fail{color:#c00}</style>
+</head>
+<body>
+<h1>Network logic tests (fake network, 40 ms each way)</h1>
+<pre id="out"></pre>
+<script>
+// Minimal in-memory stand-in for PeerJS so host/guest logic can be tested
+// without WebRTC. Messages are delayed by ONE_WAY ms to simulate lag.
+window.ONE_WAY = 40;
+class Emitter {
+  #h = {};
+  on(e, f) { (this.#h[e] ??= []).push(f); return this; }
+  once(e, f) { const w = (...a) => { this.off(e, w); f(...a); }; return this.on(e, w); }
+  off(e, f) { this.#h[e] = (this.#h[e] ?? []).filter((x) => x !== f); return this; }
+  emit(e, ...a) { for (const f of [...(this.#h[e] ?? [])]) f(...a); }
+}
+const registry = new Map();
+// Messages still travelling on the fake network. Tests wait for this to reach 0, so a
+// throttled background tab (timers batched ~1 s apart) can't make them check too early.
+window.FAKE_INFLIGHT = 0;
+function deliverLater(fn, ms) { FAKE_INFLIGHT++; setTimeout(() => { FAKE_INFLIGHT--; fn(); }, ms); }
+class FakeConn extends Emitter {
+  open = false;
+  send(msg) { const copy = structuredClone(msg); deliverLater(() => this.other.open && this.other.emit('data', copy), ONE_WAY); }
+  close() { for (const c of [this, this.other]) if (c.open) { c.open = false; c.emit('close'); } }
+}
+window.Peer = class extends Emitter {
+  constructor(id) {
+    super();
+    this.id = id ?? crypto.randomUUID();
+    setTimeout(() => {
+      if (registry.has(this.id)) return this.emit('error', { type: 'unavailable-id' });
+      registry.set(this.id, this);
+      this.emit('open', this.id);
+    });
+  }
+  destroyed = false;
+  disconnected = false;
+  reconnect() {}
+  destroy() { this.destroyed = true; if (registry.get(this.id) === this) registry.delete(this.id); }
+  connect(id, opts) {
+    const mine = new FakeConn(), theirs = new FakeConn();
+    mine.other = theirs; theirs.other = mine;
+    theirs.metadata = opts?.metadata;
+    deliverLater(() => {
+      const host = registry.get(id);
+      if (!host) return this.emit('error', { type: 'peer-unavailable' });
+      host.emit('connection', theirs);
+      if (window.FAKE_BLOCKED) return; // like a firewall: the link never opens
+      deliverLater(() => { for (const c of [theirs, mine]) { c.open = true; c.emit('open'); } }, ONE_WAY);
+    }, 0);
+    return mine;
+  }
+};
+</script>
+<script type="module">
+import * as speed from './js/games/speed.js';
+import { HostSession, GuestSession, cleanName, PROTOCOL_VERSION } from './js/net.js';
+let tokenSeq = 0;
+const newToken = () => `test-browser-${++tokenSeq}`;
+
+const out = document.getElementById('out');
+let passed = 0, failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; out.innerHTML += `<span class="pass">✓ ${name}</span>\n`; }
+  catch (e) { failed++; out.innerHTML += `<span class="fail">✗ ${name}: ${e.message}</span>\n`; }
+}
+const assert = (c, m = 'assertion failed') => { if (!c) throw new Error(m); };
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// Wait at least `ms`, then until every fake-network message has arrived (up to 10 s).
+async function sleep(ms) {
+  await pause(ms);
+  for (let waited = 0; window.FAKE_INFLIGHT > 0 && waited < 10000; waited += 20) await pause(20);
+}
+
+function makePlayer() {
+  const p = { view: null, status: '', rejects: [], latency: null };
+  p.handlers = {
+    onView: (v) => (p.view = v), onStatus: (s) => (p.status = s),
+    onReject: (e) => p.rejects.push(e), onLatency: (rtt, d) => (p.latency = { rtt, d }),
+  };
+  return p;
+}
+async function setup() {
+  const H = makePlayer(), G = makePlayer();
+  const host = new HostSession(speed, H.handlers);
+  const code = await host.start();
+  const token = newToken();
+  const guest = new GuestSession(G.handlers, 'Guest', token);
+  await guest.join(code.toLowerCase()); // codes are case-insensitive
+  await sleep(150);
+  return { H, G, host, guest, code, token };
+}
+function forcePile(host, pile, rank) { host.state.center[pile] = [{ id: 900 + rank, rank, suit: '♠' }]; }
+function giveCard(host, player, id, rank) { host.state.players[player].hand[0] = { id, rank, suit: '♥' }; }
+
+await test('host gets a 4-char code; guest joins; both see a game', async () => {
+  const { H, G, code } = await setup();
+  assert(/^[A-Z2-9]{4}$/.test(code), code);
+  assert(H.view && G.view, 'both have views');
+  assert(H.view.hand.length === 6 && G.view.hand.length === 6);
+  assert(H.view.center[0].top.id === G.view.center[0].top.id, 'same center');
+});
+
+await test('bad code gives a clear error', async () => {
+  const g = new GuestSession(makePlayer().handlers, 'X', newToken());
+  try { await g.join('ZZZZ'); assert(false, 'should fail'); }
+  catch (e) { assert(/No room/.test(e.message), e.message); }
+});
+
+await test('latency is measured (~80 ms RTT) and used as host delay', async () => {
+  const { H } = await setup();
+  await sleep(300);
+  // The fake link is 40 ms each way, so RTT is at least ~80 ms. (No upper bound: a background tab's
+  // throttled timers can stretch it, and that says nothing about the game code.)
+  assert(H.latency && H.latency.rtt >= 70, JSON.stringify(H.latency));
+  assert(H.latency.d === Math.min(H.latency.rtt, 300), 'host waits one RTT, capped at 300 ms');
+});
+
+await test('guest play updates both views', async () => {
+  const { H, G, host, guest } = await setup();
+  forcePile(host, 0, 7); giveCard(host, 1, 500, 8);
+  guest.act({ type: 'play', cardId: 500, pile: 0 });
+  await sleep(150);
+  assert(H.view.center[0].top.id === 500 && G.view.center[0].top.id === 500);
+  assert(G.view.hand.length === 6, 'refilled');
+});
+
+await test('guest illegal play is rejected back to guest only', async () => {
+  const { H, G, host, guest } = await setup();
+  forcePile(host, 0, 7); giveCard(host, 1, 500, 10);
+  guest.act({ type: 'play', cardId: 500, pile: 0 });
+  await sleep(150);
+  assert(G.rejects.length === 1 && H.rejects.length === 0);
+});
+
+await test('fairness: simultaneous clicks — guest wins the tie when host is delayed', async () => {
+  const { H, G, host, guest } = await setup();
+  await sleep(300); // let RTT settle
+  forcePile(host, 0, 7); giveCard(host, 0, 500, 8); giveCard(host, 1, 501, 6);
+  // Both click "at the same moment" (guest's click takes 40 ms to arrive, host's is held ~80 ms)
+  host.act({ type: 'play', cardId: 500, pile: 0 });
+  guest.act({ type: 'play', cardId: 501, pile: 0 });
+  await sleep(300);
+  assert(H.view.center[0].top.id === 501, 'guest card landed first');
+  assert(H.rejects.length === 1, 'host was too slow');
+});
+
+await test('without fairness the host wins the same tie', async () => {
+  const { H, host, guest } = await setup();
+  host.fairness = false;
+  forcePile(host, 0, 7); giveCard(host, 0, 500, 8); giveCard(host, 1, 501, 6);
+  host.act({ type: 'play', cardId: 500, pile: 0 });
+  guest.act({ type: 'play', cardId: 501, pile: 0 });
+  await sleep(300);
+  assert(H.view.center[0].top.id === 500);
+});
+
+await test('stuck from both sides flips cards', async () => {
+  const { H, G, host, guest } = await setup();
+  host.act({ type: 'stuck' });
+  await sleep(200);
+  assert(G.view.stuck.opponent, 'guest sees host stuck');
+  guest.act({ type: 'stuck' });
+  await sleep(150);
+  assert(H.view.center[0].count === 2 && H.view.sides[0] === 4);
+});
+
+await test('third player is turned away', async () => {
+  const { code } = await setup();
+  const P = makePlayer();
+  let err = null;
+  try { await new GuestSession(P.handlers, 'Stranger', newToken()).join(code); } catch (e) { err = e; }
+  assert(err && /already has two/.test(err.message), err?.message ?? 'join resolved?!');
+  await sleep(800); // host closes the link 500 ms later
+  assert(!/Lost connection/.test(P.status), `room-full message must not be replaced: ${P.status}`);
+});
+
+// Closing a tab often doesn't close the WebRTC link, so the other side only notices the silence.
+async function setupQuick(silenceMs) {
+  const H = makePlayer(), G = makePlayer();
+  const host = new HostSession(speed, H.handlers);
+  host.silenceMs = silenceMs;
+  const code = await host.start();
+  const token = newToken();
+  const guest = new GuestSession(G.handlers, 'Guest', token);
+  guest.silenceMs = silenceMs;
+  await guest.join(code);
+  await sleep(150);
+  return { H, G, host, guest, code, token };
+}
+const stopQuick = ({ host, guest }) => { clearInterval(host.pingTimer); clearInterval(guest.watchTimer); host.conn?.close(); };
+
+await test('fix: guest is told when the host vanishes without closing the link', async () => {
+  const q = await setupQuick(600);
+  const { G, host, guest } = q;
+  clearInterval(host.pingTimer);   // host tab gone: no more pings...
+  host.conn.send = () => {};       // ...and nothing else either
+  await sleep(1200);
+  assert(/Lost connection/.test(G.status), G.status);
+  assert(guest.act({ type: 'stuck' }) === false, 'moves after that say "Not connected"');
+  stopQuick(q);
+});
+
+await test('fix: host is told when the guest vanishes, and the guest can still rejoin', async () => {
+  const q = await setupQuick(600);
+  const { H, host, guest, code, token } = q;
+  const handBefore = host.state.players[1].hand.map((c) => c.id).join();
+  guest.conn.send = () => {};      // guest tab gone: no more pongs
+  await sleep(1200);
+  assert(/disconnected/.test(H.status), H.status);
+  const G2 = makePlayer();
+  await new GuestSession(G2.handlers, 'Guest', token).join(code);
+  await sleep(200);
+  assert(G2.view && G2.view.hand.map((c) => c.id).join() === handBefore, 'same game after rejoin');
+  stopQuick(q);
+});
+
+await test('a quiet but connected game is not mistaken for a lost one', async () => {
+  const q = await setupQuick(600);
+  const { H, G } = q;
+  await sleep(1500); // nobody moves; pings alone keep both sides happy
+  assert(!/disconnected|Lost/.test(H.status + G.status), `${H.status} / ${G.status}`);
+  stopQuick(q);
+});
+
+await test('guest can reconnect and keep the same game', async () => {
+  const { H, host, guest, code, token } = await setup();
+  const handBefore = host.state.players[1].hand.map((c) => c.id).join();
+  guest.conn.close();
+  await sleep(100);
+  assert(/disconnected/.test(H.status), H.status);
+  const G2 = makePlayer();
+  await new GuestSession(G2.handlers, 'Guest', token).join(code);
+  await sleep(200);
+  assert(G2.view && G2.view.hand.map((c) => c.id).join() === handBefore, 'same hand after rejoin');
+});
+
+await test('names: both sides learn each other\'s name', async () => {
+  const H = makePlayer(), G = makePlayer();
+  H.handlers.onNames = (n) => (H.opp = n); G.handlers.onNames = (n) => (G.opp = n);
+  const host = new HostSession(speed, H.handlers, 'Alice');
+  const code = await host.start();
+  await new GuestSession(G.handlers, 'Bob', newToken()).join(code);
+  await sleep(200);
+  assert(H.opp === 'Bob' && G.opp === 'Alice', `${H.opp} / ${G.opp}`);
+});
+
+await test('names: cleaned (trimmed, capped at 16, no control chars, blank → fallback)', async () => {
+  assert(cleanName('  Alice  ') === 'Alice');
+  assert(cleanName('A'.repeat(40)).length === 16);
+  assert(cleanName('Bo\u0000b\n\u202e') === 'Bob', JSON.stringify(cleanName('Bo\u0000b\n\u202e')));
+  assert(cleanName('   ') === 'Player' && cleanName(undefined, 'Host') === 'Host');
+  assert(cleanName('<b>hi</b>') === '<b>hi</b>', 'kept as plain text; the UI never renders it as HTML');
+  assert([...cleanName('😀'.repeat(20))].length === 16, 'emoji not split in half');
+});
+
+await test('fix: refreshing guest gets back in even before the old link is noticed as dead', async () => {
+  const { H, host, code, token, guest } = await setup();
+  const handBefore = host.state.players[1].hand.map((c) => c.id).join();
+  assert(guest.conn.open, 'old link still looks open (refresh not detected yet)');
+  const G2 = makePlayer();
+  await new GuestSession(G2.handlers, 'Guest', token).join(code);
+  await sleep(200);
+  assert(G2.view && G2.view.hand.map((c) => c.id).join() === handBefore, 'same game after refresh');
+  assert(!/disconnected/.test(H.status), `old link closing must not report a disconnect: ${H.status}`);
+  await sleep(2200);
+  assert(H.latency, 'pings keep running for the new link');
+});
+
+await test('fix: a stranger still cannot take over while the guest is connected', async () => {
+  const { host, code } = await setup();
+  const P = makePlayer();
+  let err = null;
+  try { await new GuestSession(P.handlers, 'Stranger', newToken()).join(code); } catch (e) { err = e; }
+  await sleep(200);
+  assert(err && /already has two/.test(err.message) && !P.view, err?.message ?? 'join resolved?!');
+});
+
+await test('fix: joining gives up with a clear message instead of hanging', async () => {
+  const host = new HostSession(speed, makePlayer().handlers, 'H');
+  const code = await host.start();
+  window.FAKE_BLOCKED = true;
+  try {
+    const g = new GuestSession(makePlayer().handlers, 'G', newToken());
+    g.joinTimeoutMs = 300;
+    const started = performance.now();
+    let err = null;
+    try { await g.join(code); } catch (e) { err = e; }
+    assert(err && /Couldn’t connect/.test(err.message), err?.message ?? 'resolved?!');
+    assert(performance.now() - started < 5000);
+  } finally { window.FAKE_BLOCKED = false; }
+});
+
+await test('fix: host moves stay in order even when the delay shrinks between them', async () => {
+  const { H, host } = await setup();
+  host.rtt = 250;
+  forcePile(host, 0, 7);
+  host.state.players[0].hand[0] = { id: 600, rank: 8, suit: '♥' };
+  host.state.players[0].hand[1] = { id: 601, rank: 9, suit: '♥' }; // only fits after the 8
+  host.act({ type: 'play', cardId: 600, pile: 0 });
+  host.rtt = 5; // delay drops right after the first click
+  host.act({ type: 'play', cardId: 601, pile: 0 });
+  await sleep(600);
+  assert(H.rejects.length === 0, `rejects: ${H.rejects}`);
+  assert(H.view.center[0].top.id === 601);
+});
+
+await test('fix: junk messages from the other browser are rejected, not crashes', async () => {
+  const { H, G, guest } = await setup();
+  const errors = []; const onErr = (e) => errors.push(e.message); window.addEventListener('error', onErr);
+  for (const junk of [null, 42, 'hi', { t: 'action' }, { t: 'action', action: { type: 'play', cardId: 1, pile: 'length' } }, { t: 'action', action: { type: 'play', pile: 7 } }])
+    guest.conn.send(junk);
+  await sleep(300);
+  window.removeEventListener('error', onErr);
+  assert(errors.length === 0, errors.join('; '));
+  assert(G.rejects.length >= 2, `guest told about bad moves: ${G.rejects}`);
+  assert(H.view && H.rejects.length === 0);
+});
+
+await test('fix: different versions are detected and both told to refresh', async () => {
+  const H = makePlayer(); let warned = 0;
+  H.handlers.onVersionMismatch = () => warned++;
+  const host = new HostSession(speed, H.handlers, 'H');
+  const code = await host.start();
+  const guest = new GuestSession(makePlayer().handlers, 'G', newToken());
+  await guest.join(code);
+  guest.conn.send({ t: 'hello', name: 'G', version: PROTOCOL_VERSION - 1 });
+  await sleep(200);
+  assert(warned === 1, `warned ${warned}`);
+});
+
+await test('fix: a move sent while disconnected is refused straight away', async () => {
+  const { G, guest } = await setup();
+  guest.conn.close();
+  const sent = guest.act({ type: 'stuck' });
+  assert(sent === false && /Not connected/.test(G.rejects.at(-1) ?? ''), G.rejects.join());
+});
+
+await test('fix: rematch needs both players (over the network)', async () => {
+  const { H, G, host, guest } = await setup();
+  host.state.phase = 'over'; host.state.winner = 0;
+  guest.act({ type: 'rematch' });
+  await sleep(150);
+  assert(host.state.phase === 'over' && H.view.rematch.opponent && !H.view.rematch.you, 'one request does not restart');
+  host.act({ type: 'rematch' });
+  await sleep(300);
+  assert(host.state.phase === 'play' && G.view.phase === 'play' && !G.view.winner, 'both agreed → new game');
+});
+
+const { LocalBotSession } = await import('./js/local.js');
+const speedBot = await import('./js/bots/speed-bot.js');
+
+const V = (over) => ({
+  winner: null, phase: 'play', stuck: { you: false, opponent: false },
+  center: [{ top: { id: 90, rank: 2, suit: '♠' } }, { top: { id: 91, rank: 4, suit: '♠' } }], ...over,
+});
+const C = (id, rank, fits) => ({ id, rank, suit: '♥', fits });
+
+await test('bot decide: plays a fitting card, else presses stuck once', async () => {
+  for (const level of ['easy', 'medium', 'hard']) {
+    const bot = speedBot.createBot(level, { missChance: 0 });
+    const a = bot.decide(V({ hand: [C(2, 9, [false, false]), C(1, 5, [false, true])] }));
+    assert(a.type === 'play' && a.cardId === 1 && a.pile === 1, `${level}: ${JSON.stringify(a)}`);
+    assert(bot.decide(V({ hand: [C(2, 9, [false, false])] })).type === 'stuck');
+    assert(bot.decide(V({ hand: [C(2, 9, [false, false])], stuck: { you: true, opponent: false } })) === null);
+  }
+});
+
+await test('bot slaps only when it ran out, and slaps faster than it plays', async () => {
+  const bot = speedBot.createBot('hard');
+  assert(bot.decide(V({ phase: 'slap', finisher: 'you', hand: [] })).type === 'slap');
+  assert(bot.decide(V({ phase: 'slap', finisher: 'opponent', hand: [C(1, 3, [true, true])] })) === null);
+  assert(bot.thinkMs(V({ phase: 'slap' })) < bot.thinkMs(V({})) + 200);
+});
+
+await test('planner picks the play that starts a chain', async () => {
+  // piles 2 and 4. Hand: 3 (fits both), 5, 6, 7. Putting 3 on pile 0 (2) leaves 4 for 5→6→7.
+  // Putting 3 on pile 1 (4) leaves 2 and 3: 5,6,7 can't follow. Planner should choose pile 0.
+  const bot = speedBot.createBot('hard', { missChance: 0 });
+  const hand = [C(1, 3, [true, true]), C(2, 5, [false, true]), C(3, 6, [false, false]), C(4, 7, [false, false])];
+  for (let i = 0; i < 20; i++) {
+    const a = bot.decide(V({ hand }));
+    assert(a.cardId === 2 || (a.cardId === 1 && a.pile === 0), JSON.stringify(a)); // both start a 4-chain
+  }
+});
+
+await test('shark avoids handing the opponent an easy pile', async () => {
+  // Shark has seen all four 9s and all four 7s. Pile shows a 9; it holds a 10 and an 8.
+  // Playing the 10 leaves opponents needing a 9 (none left) or a J (4 unseen) → 4 possible cards.
+  // Playing the 8 leaves them needing a 7 or a 9 → 0 possible cards. It should play the 8.
+  const bot = speedBot.createBot('hard', { missChance: 0, brain: 'shark' });
+  const seen = [];
+  for (let i = 0; i < 4; i++) seen.push({ top: { id: 200 + i, rank: 9, suit: '♣' } }, { top: { id: 300 + i, rank: 7, suit: '♣' } });
+  for (let i = 0; i < seen.length; i += 2) bot.decide(V({ hand: [], center: [seen[i], seen[i + 1]] }));
+  const center = [{ top: { id: 200, rank: 9, suit: '♣' } }, { top: { id: 401, rank: 13, suit: '♦' } }];
+  const a = bot.decide(V({ center, hand: [C(1, 10, [true, false]), C(2, 8, [true, false])] }));
+  assert(a.cardId === 2, `expected the 8, got ${JSON.stringify(a)}`);
+});
+
+await test('fix: bot accepts your rematch request', async () => {
+  const P = makePlayer(); const events = [];
+  P.handlers.onView = (v, e) => { P.view = v; events.push(e); };
+  const session = new LocalBotSession(speed, speedBot.createBot('hard', { reactMs: 30, jitterMs: 0 }), P.handlers);
+  session.start('Bot');
+  session.stop(); // freeze the bot while we set up the finished game
+  session.state.phase = 'over'; session.state.winner = 1;
+  session.stopped = false;
+  session.act({ type: 'rematch' });
+  await sleep(1500);
+  session.stop();
+  assert(events.includes('rematch-request') && events.includes('rematch'), events.join());
+  assert(P.view.phase === 'play' && !P.view.winner);
+});
+
+// Runs with a fake clock so it's instant (and immune to background-tab timer throttling).
+function withFakeClock(fn) {
+  const real = { setTimeout: window.setTimeout, clearTimeout: window.clearTimeout };
+  let now = 0, seq = 0; const q = new Map();
+  window.setTimeout = (f, ms = 0) => { const id = ++seq; q.set(id, { f, at: now + ms, id }); return id; };
+  window.clearTimeout = (id) => q.delete(id);
+  const advance = (until) => {
+    while (q.size) {
+      const next = [...q.values()].sort((a, b) => a.at - b.at || a.id - b.id)[0];
+      if (next.at > until) break;
+      q.delete(next.id); now = next.at; next.f();
+    }
+    now = until;
+  };
+  try { return fn(advance, () => now); } finally { Object.assign(window, real); }
+}
+
+// Plays full games: `me` drives the human seat through session.act(), exactly like the UI does.
+function runMatch(makeMe, makeBot, games) {
+  const wins = { you: 0, opponent: 0 }; let totalMs = 0, slapsByFinisher = 0;
+  for (let g = 0; g < games; g++) {
+    withFakeClock((advance, now) => {
+      const me = makeMe();
+      let view, session, timer = null;
+      function look() {
+        if (view.winner || timer) return;
+        timer = setTimeout(() => {
+          timer = null;
+          const a = me.decide(view);
+          if (a) session.act(a);
+          else if (view.phase === 'play' && view.hand.some((c) => c.fits.some(Boolean))) look(); // missed; look again
+        }, Math.max(50, me.thinkMs(view)));
+      }
+      session = new LocalBotSession(speed, makeBot(), {
+        onStatus() {}, onReject() {},
+        onView(v, event) {
+          view = v;
+          me.onEvent?.(event);
+          if (event && me.interrupts?.includes(event)) { clearTimeout(timer); timer = null; }
+          look();
+        },
+      });
+      session.start();
+      while (!view.winner && now() < 30 * 60 * 1000) advance(now() + 1000);
+      assert(view.winner, `game ${g} never finished`);
+      session.stop();
+      const ids = speed.allCardIds(session.state);
+      assert(ids.length === 52 && new Set(ids).size === 52, 'cards intact');
+      wins[view.winner]++; totalMs += now();
+      if (session.state.winner === session.state.finisher) slapsByFinisher++;
+    });
+  }
+  return { ...wins, avgSec: Math.round(totalMs / games / 1000), slapsByFinisher };
+}
+
+window.runMatch = runMatch; window.speedBot = speedBot; // for console experiments
+
+await test('levels: easy < medium < hard against reference players; all games finish with 52 cards', async () => {
+  const humans = {
+    'casual player (~1.2 s per card)': { brain: 'simple', reactMs: 1200, jitterMs: 400, missChance: 0.1, chainSpeed: 1, slapMs: 600, slapJitterMs: 200 },
+    'quick player (~0.8 s per card)':  { brain: 'simple', reactMs: 800,  jitterMs: 250, missChance: 0.05, chainSpeed: 0.8, slapMs: 400, slapJitterMs: 120 },
+  };
+  for (const [label, cfg] of Object.entries(humans)) {
+    const wins = {};
+    for (const level of ['easy', 'medium', 'hard']) {
+      const r = runMatch(() => speedBot.createBot('medium', cfg), () => speedBot.createBot(level), 200);
+      wins[level] = r.you;
+      out.innerHTML += `   ${label} beats ${level} bot ${Math.round(r.you / 2)}% (avg game ${r.avgSec}s)\n`;
+    }
+    assert(wins.easy > wins.medium && wins.medium > wins.hard, `${label}: levels out of order ${JSON.stringify(wins)}`);
+  }
+});
+
+await test('strategy report: what actually wins games', async () => {
+  const same = { reactMs: 800, jitterMs: 300, missChance: 0, chainSpeed: 1, slapMs: 500, slapJitterMs: 150 };
+  const vs = (smart, plain, smartExtra = {}) => runMatch(
+    () => speedBot.createBot('medium', { ...same, brain: plain }),
+    () => speedBot.createBot('medium', { ...same, brain: smart, ...smartExtra }), 300).opponent / 300;
+
+  for (const [a, b] of [['planner', 'simple'], ['shark', 'simple'], ['shark', 'planner']])
+    out.innerHTML += `   card choice only — ${a} beats ${b} ${(100 * vs(a, b)).toFixed(0)}%\n`;
+
+  out.innerHTML += `   planner with quick follow-ups beats simple ${(100 * vs('planner', 'simple', { chainSpeed: 0.75 })).toFixed(0)}%\n`;
+  const faster = vs('simple', 'simple', { reactMs: 600 });
+  out.innerHTML += `   same bot but plays cards 25% faster wins ${(100 * faster).toFixed(0)}%\n`;
+  assert(faster > 0.6, `card-play speed should now decide games, got ${faster}`);
+});
+
+await test('whoever runs out first always wins (opponent cannot steal the slap)', async () => {
+  const same = { reactMs: 800, jitterMs: 300, missChance: 0, chainSpeed: 1, slapMs: 500, slapJitterMs: 150, brain: 'simple' };
+  const r = runMatch(() => speedBot.createBot('medium', same), () => speedBot.createBot('medium', same), 300);
+  out.innerHTML += `   player who ran out first won ${r.slapsByFinisher}/300\n`;
+  assert(r.slapsByFinisher === 300, `${r.slapsByFinisher}/300`);
+});
+
+out.innerHTML += `\n${passed} passed, ${failed} failed\n`;
+document.title = failed ? 'FAIL' : 'PASS';
+</script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+/* Meadow theme — an original, soft hand-painted countryside look.
+   Loaded after style.css and only overrides colors and decoration,
+   so other themes can be dropped in the same way. */
+
+:root {
+  --ink: #3d3426;
+  --muted: #7a6a52;
+  --accent: #f0b84a;
+  --red: #b9534a;       /* hearts, diamonds: faded rose */
+  --black: #2f4a3c;     /* spades, clubs: forest ink */
+  --paper: #fbf6ea;
+  --paper-edge: #dccfb2;
+  --font: "Kiwi Maru", "Hiragino Maru Gothic ProN", Georgia, serif;
+}
+
+/* ---------- sky, drifting clouds, rolling hills ---------- */
+body {
+  font-family: var(--font);
+  color: var(--ink);
+  background: linear-gradient(180deg, #9fcfe4 0%, #cfe6ea 38%, #f3ecd6 70%, #f3ecd6 100%);
+}
+body::before, body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1; }
+body::before { /* clouds */
+  background:
+    radial-gradient(ellipse 140px 46px at 12% 14%, #fff 60%, transparent 62%),
+    radial-gradient(ellipse 90px 40px at 17% 11%, #fff 60%, transparent 62%),
+    radial-gradient(ellipse 170px 52px at 72% 22%, #fffdf8 60%, transparent 62%),
+    radial-gradient(ellipse 100px 44px at 77% 18%, #fffdf8 60%, transparent 62%),
+    radial-gradient(ellipse 120px 36px at 44% 34%, rgba(255,255,255,.85) 60%, transparent 62%);
+  opacity: .85;
+  animation: drift 90s linear infinite alternate;
+}
+body::after { /* hills */
+  top: auto; height: 42vh;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 400' preserveAspectRatio='none'%3E%3Cpath d='M0 140 C 200 60 380 120 560 90 S 900 20 1200 100 V400 H0Z' fill='%23a9cc8a'/%3E%3Cpath d='M0 220 C 180 150 420 210 640 170 S 1000 130 1200 190 V400 H0Z' fill='%238bb46f'/%3E%3Cpath d='M0 300 C 260 250 520 300 760 270 S 1060 250 1200 280 V400 H0Z' fill='%23739f5c'/%3E%3C/svg%3E") bottom / 100% 100% no-repeat;
+}
+@keyframes drift { from { transform: translateX(-4vw); } to { transform: translateX(4vw); } }
+
+/* ---------- paper panels & buttons ---------- */
+.panel {
+  background: var(--paper);
+  border: 1px solid var(--paper-edge);
+  box-shadow: 0 2px 0 var(--paper-edge), 0 18px 40px rgba(61, 52, 38, .18);
+}
+.panel h1 { font-weight: 500; color: var(--black); }
+.tagline, .divider, .lobby-status { color: var(--muted); }
+.divider::before, .divider::after { background: var(--paper-edge); }
+
+.btn {
+  font-family: var(--font); font-weight: 500;
+  background: var(--paper); color: var(--ink);
+  border: 2px solid var(--paper-edge);
+  box-shadow: 0 2px 0 var(--paper-edge);
+}
+.btn:hover { background: #fffaf0; }
+.btn.primary { background: var(--accent); border-color: #d99a2b; color: #4a3410; box-shadow: 0 2px 0 #d99a2b; }
+.btn.primary:hover { background: #f4c766; }
+.btn.stuck.on { background: var(--accent); border-color: #d99a2b; color: #4a3410; }
+.join input { font-family: var(--font); background: #fff; border-color: var(--paper-edge); color: var(--ink); }
+.seg { background: rgba(61, 52, 38, .07); }
+.seg button { font-family: var(--font); color: var(--muted); }
+.seg button.on { background: var(--black); color: var(--paper); }
+.lobby-status .code { color: #c98a1e; }
+.link { color: var(--muted); font-family: var(--font); }
+.link:hover { color: var(--ink); }
+.topbar { color: var(--muted); }
+
+/* small labels sit on hills, so give them a paper chip */
+.count, .hint {
+  background: rgba(251, 246, 234, .85); color: var(--muted);
+  padding: .1em .6em; border-radius: 999px;
+}
+.badge { background: var(--accent); color: #4a3410; }
+.toast { background: rgba(61, 52, 38, .85); color: var(--paper); }
+.overlay { background: rgba(61, 52, 38, .35); }
+
+/* ---------- card faces: cream paper, ink frame, watercolor wash ---------- */
+.card {
+  background:
+    radial-gradient(circle at 30% 20%, #fffdf6 0%, transparent 60%),
+    var(--paper);
+  border: 1px solid var(--paper-edge);
+  box-shadow: 0 1px 0 var(--paper-edge), 0 4px 10px rgba(61, 52, 38, .2);
+  font-family: var(--font); font-weight: 500;
+}
+.card:not(.back):not(.empty)::before { /* inner hand-drawn frame */
+  content: ""; position: absolute; inset: 5%;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: calc(var(--radius) * .7);
+  pointer-events: none;
+}
+.card .pip::before { /* soft watercolor blot behind the suit */
+  content: ""; position: absolute; width: 62%; aspect-ratio: 1; border-radius: 47% 53% 50% 50% / 52% 46% 54% 48%;
+  background: radial-gradient(circle at 45% 40%, color-mix(in srgb, currentColor 22%, transparent), color-mix(in srgb, currentColor 6%, transparent) 70%, transparent 72%);
+  z-index: -1;
+}
+.card .pip { isolation: isolate; }
+
+/* ---------- card back: dusk sky with leaves and stars ---------- */
+.card.back {
+  border: calc(var(--cw) * .05) solid var(--paper);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M8 26 C 8 18 14 12 22 12 C 22 20 16 26 8 26 Z' fill='%23a9cc8a' fill-opacity='.55'/%3E%3Cpath d='M8 26 L 19 15' stroke='%23f3ecd6' stroke-opacity='.5' stroke-width='.8'/%3E%3Ccircle cx='28' cy='6' r='1.1' fill='%23fff6d8'/%3E%3Ccircle cx='4' cy='9' r='.7' fill='%23fff6d8' fill-opacity='.8'/%3E%3Ccircle cx='30' cy='30' r='.8' fill='%23fff6d8' fill-opacity='.7'/%3E%3C/svg%3E"),
+    radial-gradient(circle at 50% 50%, #f6d27a 0 9%, transparent 10%),
+    linear-gradient(170deg, #4f7f93 0%, #35596b 55%, #2c4a55 100%);
+  background-size: 36px 36px, 100% 100%, 100% 100%;
+}
+.card.empty { background: none; border: 2px dashed rgba(61, 52, 38, .25); box-shadow: none; }
+.stack { box-shadow: 2px 2px 0 #eee6d2, 4px 4px 0 var(--paper-edge), 0 6px 12px rgba(61, 52, 38, .25); }
+
+/* hand highlights in warm sunlight tones */
+.hand .card.mine.fits { box-shadow: 0 0 0 2px rgba(240, 184, 74, .6), 0 4px 10px rgba(61, 52, 38, .2); }
+.hand .card.mine.selected { box-shadow: 0 0 0 3px var(--accent), 0 14px 26px rgba(61, 52, 38, .3); }
+.pile.target .card { box-shadow: 0 0 0 4px var(--accent), 0 0 26px rgba(240, 184, 74, .7); }
+.hand .card .key { color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+
+.switch .track { background: rgba(61, 52, 38, .18); }
+.switch.small { color: var(--muted); }
+
+.name-field input { font-family: var(--font); background: #fff; border-color: var(--paper-edge); color: var(--ink); }
+.name-tag { background: rgba(251, 246, 234, .9); color: var(--ink); font-weight: 500; }

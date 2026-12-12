@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Speed rules tests</title>
+<style>body{font-family:ui-monospace,monospace;margin:2rem}.pass{color:#080}.fail{color:#c00}</style>
+</head>
+<body>
+<h1>Speed rules tests</h1>
+<pre id="out"></pre>
+<script type="module">
+import * as S from './js/games/speed.js';
+
+const out = document.getElementById('out');
+let passed = 0, failed = 0;
+function test(name, fn) {
+  try { fn(); passed++; out.innerHTML += `<span class="pass">✓ ${name}</span>\n`; }
+  catch (e) { failed++; out.innerHTML += `<span class="fail">✗ ${name}: ${e.message}</span>\n`; }
+}
+function assert(cond, msg = 'assertion failed') { if (!cond) throw new Error(msg); }
+function seeded(seed) { // mulberry32
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const card = (rank) => ({ id: 1000 + rank, rank, suit: '♠' });
+function checkCards(state) {
+  const ids = S.allCardIds(state);
+  assert(ids.length === 52, `expected 52 cards, got ${ids.length}`);
+  assert(new Set(ids).size === 52, 'duplicate card');
+}
+
+test('deal: 6 hand, 14 draw, 5+5 sides, 1+1 center, 52 unique', () => {
+  const s = S.createGame(seeded(1));
+  for (const p of s.players) { assert(p.hand.length === 6); assert(p.draw.length === 14); }
+  assert(s.sides[0].length === 5 && s.sides[1].length === 5);
+  assert(s.center[0].length === 1 && s.center[1].length === 1);
+  checkCards(s);
+});
+
+test('fits: ±1 and A↔K wrap', () => {
+  assert(S.fits(card(5), card(6)) && S.fits(card(5), card(4)));
+  assert(!S.fits(card(5), card(5)) && !S.fits(card(5), card(7)));
+  assert(S.fits(card(1), card(13)) && S.fits(card(13), card(1)));
+  assert(S.fits(card(1), card(2)) && !S.fits(card(13), card(2)));
+});
+
+test('legal play moves card, refills hand to 6', () => {
+  const s = S.createGame(seeded(2));
+  s.center[0] = [card(7)];
+  const c = { id: 500, rank: 8, suit: '♥' };
+  s.players[0].hand[0] = c;
+  const res = S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  assert(res.ok, res.error);
+  assert(s.center[0].at(-1).id === 500);
+  assert(s.players[0].hand.length === 6 && s.players[0].draw.length === 13);
+});
+
+test('illegal play is rejected and changes nothing', () => {
+  const s = S.createGame(seeded(3));
+  s.center[0] = [card(7)];
+  s.players[0].hand[0] = { id: 500, rank: 10, suit: '♥' };
+  const before = JSON.stringify(s);
+  const res = S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  assert(!res.ok && JSON.stringify(s) === before);
+});
+
+test('race: second player to the same pile is rejected', () => {
+  const s = S.createGame(seeded(4));
+  s.center[0] = [card(7)];
+  s.players[0].hand[0] = { id: 500, rank: 8, suit: '♥' };
+  s.players[1].hand[0] = { id: 501, rank: 6, suit: '♦' };
+  assert(S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 }).ok);
+  const res = S.applyAction(s, 1, { type: 'play', cardId: 501, pile: 0 }); // 6 on 8: no
+  assert(!res.ok && s.players[1].hand.some((c) => c.id === 501), 'card stays in hand');
+});
+
+test('cannot play opponent\'s card', () => {
+  const s = S.createGame(seeded(5));
+  const oppCard = s.players[1].hand[0];
+  assert(!S.applyAction(s, 0, { type: 'play', cardId: oppCard.id, pile: 0 }).ok);
+});
+
+test('stuck: needs both players, toggles, flips one card each', () => {
+  const s = S.createGame(seeded(6));
+  assert(S.applyAction(s, 0, { type: 'stuck' }).event === 'stuck');
+  assert(S.applyAction(s, 0, { type: 'stuck' }).event === 'stuck' && !s.stuck[0], 'toggle off');
+  S.applyAction(s, 0, { type: 'stuck' });
+  assert(S.applyAction(s, 1, { type: 'stuck' }).event === 'flip');
+  assert(s.sides[0].length === 4 && s.center[0].length === 2 && !s.stuck[0] && !s.stuck[1]);
+});
+
+test('a play clears stuck flags', () => {
+  const s = S.createGame(seeded(7));
+  S.applyAction(s, 1, { type: 'stuck' });
+  s.center[0] = [card(7)];
+  s.players[0].hand[0] = { id: 500, rank: 8, suit: '♥' };
+  S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  assert(!s.stuck[1]);
+});
+
+test('empty side piles are rebuilt from the center', () => {
+  const s = S.createGame(seeded(8));
+  for (let i = 0; i < 5; i++) { S.applyAction(s, 0, { type: 'stuck' }); S.applyAction(s, 1, { type: 'stuck' }); }
+  assert(s.sides[0].length === 0 && s.center[0].length === 6);
+  S.applyAction(s, 0, { type: 'stuck' }); S.applyAction(s, 1, { type: 'stuck' });
+  assert(s.center[0].length === 1 && s.center[1].length === 1, 'one fresh card each');
+  assert(s.sides[0].length + s.sides[1].length === 10);
+  checkCards(s);
+});
+
+function nearlyDone(seed) {
+  const s = S.createGame(seeded(seed));
+  s.players[0].draw = [];
+  s.players[0].hand = [{ id: 500, rank: 8, suit: '♥' }];
+  s.center[0] = [card(7)];
+  return s;
+}
+
+test('last card starts the slap race (no winner yet)', () => {
+  const s = nearlyDone(9);
+  assert(!S.applyAction(s, 0, { type: 'slap' }).ok, 'no slapping before the end');
+  assert(S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 }).event === 'slap-start');
+  assert(s.phase === 'slap' && s.winner === null);
+  assert(S.viewFor(s, 0).finisher === 'you' && S.viewFor(s, 1).finisher === 'opponent');
+});
+
+test('during the race, only slaps count', () => {
+  const s = nearlyDone(9);
+  S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  assert(!S.applyAction(s, 1, { type: 'stuck' }).ok);
+  const opp = s.players[1].hand[0];
+  assert(!S.applyAction(s, 1, { type: 'play', cardId: opp.id, pile: 1 }).ok);
+});
+
+test('only the player who ran out can slap, and their slap wins', () => {
+  const s = nearlyDone(9);
+  S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  assert(!S.applyAction(s, 1, { type: 'slap' }).ok, 'opponent cannot steal it');
+  assert(s.winner === null);
+  assert(S.applyAction(s, 0, { type: 'slap' }).event === 'win');
+  assert(S.viewFor(s, 0).winner === 'you' && S.viewFor(s, 1).winner === 'opponent');
+});
+
+test('rematch: needs both players, then resets everything', () => {
+  const s = nearlyDone(9);
+  S.applyAction(s, 0, { type: 'play', cardId: 500, pile: 0 });
+  assert(!S.applyAction(s, 0, { type: 'rematch' }).ok, 'no rematch mid-race');
+  S.applyAction(s, 0, { type: 'slap' });
+  assert(S.applyAction(s, 1, { type: 'rematch' }).event === 'rematch-request');
+  assert(s.phase === 'over' && s.winner === 0, 'one request alone does not restart');
+  assert(S.viewFor(s, 0).rematch.opponent && S.viewFor(s, 1).rematch.you);
+  assert(!S.applyAction(s, 1, { type: 'rematch' }).ok, 'asking twice does nothing');
+  assert(S.applyAction(s, 0, { type: 'rematch' }).event === 'rematch');
+  assert(s.winner === null && s.phase === 'play' && s.finisher === null && !s.rematch[0] && !s.rematch[1]);
+  checkCards(s);
+});
+
+test('fix: malformed actions are rejected, never crash, never change state', () => {
+  const s = S.createGame(seeded(11));
+  const before = JSON.stringify(s);
+  const c = s.players[1].hand[0];
+  for (const bad of [undefined, null, 7, 'play', {}, { type: 5 }, { type: 'play', cardId: c.id, pile: 'length' },
+                     { type: 'play', cardId: c.id, pile: '0' }, { type: 'play', cardId: c.id, pile: 2 }, { type: 'play', cardId: c.id, pile: -1 },
+                     { type: 'play', cardId: c.id }, { type: 'nonsense' }]) {
+    let res;
+    try { res = S.applyAction(s, 1, bad); } catch (e) { throw new Error(`crashed on ${JSON.stringify(bad)}: ${e.message}`); }
+    assert(res && res.ok === false, `accepted ${JSON.stringify(bad)}`);
+  }
+  assert(JSON.stringify(s) === before, 'state changed');
+});
+
+test('view hides opponent hand', () => {
+  const s = S.createGame(seeded(10));
+  const v = S.viewFor(s, 0);
+  assert(v.opponent.handCount === 6 && !('hand' in v.opponent));
+  assert(!JSON.stringify(v).includes(`"id":${s.players[1].hand[0].id},`));
+});
+
+test('simulation: 500 random games all finish with 52 cards intact', () => {
+  let totalPlays = 0, totalFlips = 0, wins = [0, 0];
+  for (let g = 0; g < 500; g++) {
+    const rng = seeded(1000 + g);
+    const s = S.createGame(rng);
+    let steps = 0;
+    while (s.winner === null) {
+      if (++steps > 5000) throw new Error(`game ${g} did not finish`);
+      const p = rng() < 0.5 ? 0 : 1;
+      if (s.phase === 'slap') { S.applyAction(s, p, { type: 'slap' }, rng); continue; }
+      const moves = [];
+      s.players[p].hand.forEach((c) => s.center.forEach((pile, i) => S.fits(c, pile.at(-1)) && moves.push({ cardId: c.id, pile: i })));
+      if (moves.length) { S.applyAction(s, p, { type: 'play', ...moves[Math.floor(rng() * moves.length)] }, rng); totalPlays++; }
+      else if (!S.hasMove(s, 1 - p)) { for (const q of [0, 1]) if (!s.stuck[q]) S.applyAction(s, q, { type: 'stuck' }, rng); }
+      checkCards(s);
+    }
+    wins[s.winner]++; totalFlips += s.flips;
+  }
+  out.innerHTML += `   avg ${(totalPlays / 500).toFixed(1)} plays, ${(totalFlips / 500).toFixed(1)} flips per game; wins ${wins[0]}/${wins[1]}\n`;
+});
+
+out.innerHTML += `\n${passed} passed, ${failed} failed\n`;
+document.title = failed ? 'FAIL' : 'PASS';
+</script>
+</body>
+</html>
